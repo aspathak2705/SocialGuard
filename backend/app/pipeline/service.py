@@ -158,7 +158,15 @@ class UnifiedPipelineService:
 
         # Compute completeness ratio over expected fields (for profile)
         completeness = None
-        profile_obs = [o for o in deduped_obs if o.account_id or o.full_name or o.followers_count is not None]
+        profile_obs = [
+            o for o in deduped_obs
+            if o.observation_type.value == "profile"
+            or o.account_id
+            or o.full_name
+            or o.posts_count is not None
+            or o.followers_count is not None
+            or o.following_count is not None
+        ]
         if profile_obs:
             first_p = profile_obs[0]
             observed_fields = len([m for m in first_p.field_metadata.values() if m.status.value == "observed"])
@@ -198,6 +206,9 @@ class UnifiedPipelineService:
                 PipelineRepository.save_unified_run(db, unified_run)
         except Exception as e:
             logger.warning(f"Could not persist run to database repository: {e}")
+            unified_run.quality_summary.warnings.append(
+                f"Persistence warning: Collection run could not be saved to database ({type(e).__name__})."
+            )
 
         return unified_run
 

@@ -103,10 +103,11 @@ class ModelService:
         # Evidence construction
         evidence_items: List[EvidenceItem] = []
         for feat_name, prov in feature_result.evidence_provenance.items():
+            obs_val = prov.get("value") if "value" in prov else feature_result.features.get(feat_name)
             evidence_items.append(
                 EvidenceItem(
                     field_name=feat_name,
-                    observed_value=feature_result.features.get(feat_name),
+                    observed_value=obs_val,
                     source=prov.get("source", "unknown"),
                     observation_id=prov.get("obs_id"),
                 )

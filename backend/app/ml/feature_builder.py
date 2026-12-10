@@ -74,28 +74,28 @@ def extract_features_from_observations(
     for obs in observations:
         if full_name is None and obs.full_name is not None:
             full_name = obs.full_name
-            provenance["full_name"] = {"source": obs.source, "obs_id": obs.observation_id}
+            provenance["full_name"] = {"source": obs.source, "obs_id": obs.observation_id, "value": full_name}
         if biography is None and obs.biography is not None:
             biography = obs.biography
-            provenance["biography"] = {"source": obs.source, "obs_id": obs.observation_id}
+            provenance["biography"] = {"source": obs.source, "obs_id": obs.observation_id, "value": biography}
         if is_private is None and obs.is_private is not None:
             is_private = obs.is_private
-            provenance["is_private"] = {"source": obs.source, "obs_id": obs.observation_id}
+            provenance["is_private"] = {"source": obs.source, "obs_id": obs.observation_id, "value": is_private}
         if posts_count is None and obs.posts_count is not None:
             posts_count = obs.posts_count
-            provenance["posts_count"] = {"source": obs.source, "obs_id": obs.observation_id}
+            provenance["posts_count"] = {"source": obs.source, "obs_id": obs.observation_id, "value": posts_count}
         if followers_count is None and obs.followers_count is not None:
             followers_count = obs.followers_count
-            provenance["followers_count"] = {"source": obs.source, "obs_id": obs.observation_id}
+            provenance["followers_count"] = {"source": obs.source, "obs_id": obs.observation_id, "value": followers_count}
         if following_count is None and obs.following_count is not None:
             following_count = obs.following_count
-            provenance["following_count"] = {"source": obs.source, "obs_id": obs.observation_id}
+            provenance["following_count"] = {"source": obs.source, "obs_id": obs.observation_id, "value": following_count}
         if has_profile_pic is None and obs.has_profile_pic is not None:
             has_profile_pic = obs.has_profile_pic
-            provenance["has_profile_pic"] = {"source": obs.source, "obs_id": obs.observation_id}
+            provenance["has_profile_pic"] = {"source": obs.source, "obs_id": obs.observation_id, "value": has_profile_pic}
         if external_url is None and obs.external_url is not None:
             external_url = obs.external_url
-            provenance["external_url"] = {"source": obs.source, "obs_id": obs.observation_id}
+            provenance["external_url"] = {"source": obs.source, "obs_id": obs.observation_id, "value": external_url}
 
     # Record missing core signals
     if posts_count is None:
@@ -130,8 +130,8 @@ def extract_features_from_observations(
     nums_length_fullname = (fname_digits / fname_len) if fname else 0.0
     name_equals_username = 1.0 if clean_username == fname.lower() and clean_username != "" else 0.0
 
-    # Profile & bio flags
-    profile_pic = 1.0 if (has_profile_pic is True or (has_profile_pic is None and len(observations) > 0)) else 0.0
+    # Profile & bio flags (do not fabricate profile_pic=1.0 when unobserved)
+    profile_pic = 1.0 if (has_profile_pic is True) else 0.0
     desc_length = float(len(biography or ""))
     has_ext_url = 1.0 if (external_url and len(external_url) > 0) else 0.0
     private_flag = 1.0 if (is_private is True) else 0.0

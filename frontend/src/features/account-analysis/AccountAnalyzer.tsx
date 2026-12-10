@@ -78,15 +78,16 @@ export const AccountAnalyzer: React.FC = () => {
     }
 
     // Step 3: Check Evidence Sufficiency before Model Execution
-    // Check if usable observations with core signals exist
+    // Check if usable observations with core signals exist (use != null because JSON None serializes as null)
     const hasUsableProfileEvidence = currentRun.canonical_observations.some(
       (obs) =>
-        obs.posts_count !== undefined ||
-        obs.followers_count !== undefined ||
-        obs.following_count !== undefined ||
-        obs.has_profile_pic !== undefined ||
-        obs.biography !== undefined ||
-        obs.external_url !== undefined
+        obs.posts_count != null ||
+        obs.followers_count != null ||
+        obs.following_count != null ||
+        obs.has_profile_pic != null ||
+        obs.biography != null ||
+        obs.external_url != null ||
+        obs.is_private != null
     );
 
     if (!hasUsableProfileEvidence || currentRun.canonical_observations.length === 0) {
@@ -309,8 +310,8 @@ export const AccountAnalyzer: React.FC = () => {
                     </div>
                     <div style={{ marginTop: '0.25rem', color: 'var(--text-muted)' }}>
                       Provenance: {obs.source} • Timestamp: {new Date(obs.observation_timestamp).toLocaleTimeString()}
-                      {obs.posts_count !== undefined && ` • Posts: ${obs.posts_count}`}
-                      {obs.followers_count !== undefined && ` • Followers: ${obs.followers_count}`}
+                      {obs.posts_count != null && ` • Posts: ${obs.posts_count}`}
+                      {obs.followers_count != null && ` • Followers: ${obs.followers_count}`}
                     </div>
                   </div>
                 ))}
@@ -391,6 +392,27 @@ export const AccountAnalyzer: React.FC = () => {
                 <strong style={{ fontSize: '0.75rem' }}>{prediction.explanation.method}</strong>
               </div>
             </div>
+
+            {/* Assessment & Persistence Warnings */}
+            {prediction.warnings && prediction.warnings.length > 0 && (
+              <div
+                role="status"
+                style={{
+                  backgroundColor: '#fef3c7',
+                  border: '1px solid #f59e0b',
+                  padding: '0.6rem 0.8rem',
+                  marginBottom: '0.75rem',
+                  fontSize: '0.8rem',
+                }}
+              >
+                <strong>Assessment Warnings:</strong>
+                <ul style={{ paddingLeft: '1.1rem', margin: '0.25rem 0 0 0' }}>
+                  {prediction.warnings.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {/* Explainability Panel (Human-Readable + Local SHAP) */}
             <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: 'var(--border-thin)' }}>

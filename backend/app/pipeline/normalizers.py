@@ -115,8 +115,20 @@ class PlaywrightNormalizer(BaseNormalizer):
         warnings: List[str] = []
         obs_id = f"obs-pw-{uuid.uuid4().hex[:10]}"
 
+        posts = raw.posts_count if (raw.posts_count is not None and raw.posts_count >= 0) else None
+        followers = raw.followers_count if (raw.followers_count is not None and raw.followers_count >= 0) else None
+        following = raw.following_count if (raw.following_count is not None and raw.following_count >= 0) else None
+
         meta_dict = {
             "browser_dom": self._create_field_meta("browser_dom", raw.raw_metadata_sample),
+            "full_name": self._create_field_meta("full_name", raw.full_name),
+            "biography": self._create_field_meta("biography", raw.biography),
+            "is_private": self._create_field_meta("is_private", raw.is_private),
+            "posts_count": self._create_field_meta("posts_count", posts),
+            "followers_count": self._create_field_meta("followers_count", followers),
+            "following_count": self._create_field_meta("following_count", following),
+            "has_profile_pic": self._create_field_meta("has_profile_pic", raw.has_profile_pic),
+            "external_url": self._create_field_meta("external_url", raw.external_url),
         }
 
         canonical = CanonicalObservation(
@@ -126,6 +138,15 @@ class PlaywrightNormalizer(BaseNormalizer):
             source=CollectorSource.PLAYWRIGHT,
             observation_timestamp=raw.observation_timestamp,
             normalization_timestamp=datetime.now(timezone.utc),
+            full_name=raw.full_name,
+            biography=raw.biography,
+            is_private=raw.is_private,
+            is_verified=raw.is_verified,
+            posts_count=posts,
+            followers_count=followers,
+            following_count=following,
+            has_profile_pic=raw.has_profile_pic,
+            external_url=raw.external_url,
             field_metadata=meta_dict,
             validation_warnings=warnings,
         )

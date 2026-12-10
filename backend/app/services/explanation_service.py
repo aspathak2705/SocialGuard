@@ -90,16 +90,22 @@ class ExplanationService:
                 missing_features=missing_features,
             )
             if llm_res:
+                raw_kfs = llm_res.get("key_factors") or []
+                parsed_kfs = [
+                    KeyFactor(**kf)
+                    for kf in raw_kfs
+                    if isinstance(kf, dict) and {"feature_name", "display_name", "direction", "contribution_value", "explanation"}.issubset(kf.keys())
+                ]
                 return ExplanationResult(
                     status="available",
                     provider="openrouter_nemotron",
                     model_id=settings.OPENROUTER_MODEL,
                     method=f"{method} + Nemotron Synthesis",
-                    summary=llm_res.get("summary", deterministic_expl.summary),
-                    key_factors=[KeyFactor(**kf) for kf in llm_res.get("key_factors", [])] or deterministic_expl.key_factors,
-                    conflicting_signals=llm_res.get("conflicting_signals", deterministic_expl.conflicting_signals),
-                    limitations=llm_res.get("limitations", deterministic_expl.limitations),
-                    review_guidance=llm_res.get("review_guidance", deterministic_expl.review_guidance),
+                    summary=llm_res.get("summary") or deterministic_expl.summary,
+                    key_factors=parsed_kfs or deterministic_expl.key_factors,
+                    conflicting_signals=llm_res.get("conflicting_signals") if isinstance(llm_res.get("conflicting_signals"), list) else deterministic_expl.conflicting_signals,
+                    limitations=llm_res.get("limitations") if isinstance(llm_res.get("limitations"), list) else deterministic_expl.limitations,
+                    review_guidance=llm_res.get("review_guidance") if isinstance(llm_res.get("review_guidance"), list) else deterministic_expl.review_guidance,
                     contributions=enriched_contribs,
                     top_drivers=top_drivers,
                     warning=warning_msg,

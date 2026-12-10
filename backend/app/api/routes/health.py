@@ -38,7 +38,7 @@ async def get_readiness() -> ReadinessResponse:
     Readiness probe indicating application status.
     Reports real database connectivity, pipeline readiness, and ML model status.
     """
-    from app.db.session import check_db_connectivity
+    from app.db.session import check_db_connectivity, engine
     from app.ml.model_service import model_service
 
     if not model_service.is_loaded:
@@ -49,7 +49,13 @@ async def get_readiness() -> ReadinessResponse:
     llm_enabled = bool(settings.OPENROUTER_ENABLED and settings.OPENROUTER_API_KEY)
 
     db_backend = settings.DATABASE_BACKEND
-    db_status = f"{db_backend}_connected" if db_ready else f"{db_backend}_unreachable"
+    actual_dialect = engine.dialect.name
+    if not db_ready:
+        db_status = f"{db_backend}_unreachable"
+    elif db_backend == "postgresql" and actual_dialect == "sqlite":
+        db_status = "sqlite_fallback_connected"
+    else:
+        db_status = f"{actual_dialect}_connected"
 
     subsystems = {
         "api_foundation": "ready",

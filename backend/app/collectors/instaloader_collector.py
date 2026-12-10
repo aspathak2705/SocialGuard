@@ -78,11 +78,11 @@ class InstaloaderCollector(BaseCollector):
                 "has_profile_pic": bool(profile.has_profile_pic),
                 "external_url": profile.external_url,
             }
-        except (ProfileNotExistsException, QueryReturnedNotFoundException):
+        except ProfileNotExistsException:
             raise ValueError(f"Instagram profile '{username}' does not exist.")
         except LoginRequiredException:
             raise PermissionError("Access restricted: Instagram requires authentication for this profile.")
-        except (ConnectionException, QueryReturnedBadRequestException) as e:
+        except (ConnectionException, QueryReturnedBadRequestException, QueryReturnedNotFoundException) as e:
             raise ConnectionError(f"Network or platform restriction encountered: {str(e)}")
 
     async def collect(

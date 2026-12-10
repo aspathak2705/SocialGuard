@@ -132,8 +132,11 @@ async def analyze_account_prediction(request: PredictAccountRequest) -> PredictR
     # 6. Durable Persistence of Assessment and Explanation
     try:
         from app.db.session import SessionLocal
-        from app.db.repositories import AssessmentRepository
+        from app.db.repositories import AssessmentRepository, PipelineRepository
         with SessionLocal() as db:
+            # Ensure parent collection run exists in DB before saving assessment FK
+            if not PipelineRepository.get_unified_run(db, unified_run.run_id):
+                PipelineRepository.save_unified_run(db, unified_run)
             AssessmentRepository.save_assessment(db, assessment, run_id=unified_run.run_id)
     except Exception as e:
         logger.warning(f"Could not persist assessment to database: {e}")
@@ -171,7 +174,7 @@ async def get_assessment_by_id(request_id: str) -> PredictResponse:
             status=expl.status if expl else "unavailable",
             provider=expl.provider if expl else "unavailable",
             model_id=expl.model if expl else "unknown",
-            method=expl.model if expl else "unknown",
+            method="Local SHAP Tree Attribution" if (expl and expl.raw_contributions) else "unknown",
             summary=expl.summary if expl else "",
             key_factors=[KeyFactor(**f) for f in (expl.key_factors or [])] if expl else [],
             conflicting_signals=expl.conflicting_signals or [] if expl else [],

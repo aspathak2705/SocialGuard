@@ -124,7 +124,7 @@ class CollectorOrchestrator:
                 overall = OverallCollectionStatus.COMPLETED
         elif any(s == DataSourceExecutionStatus.PARTIAL for s in statuses):
             overall = OverallCollectionStatus.PARTIAL
-        elif all(s == DataSourceExecutionStatus.TIMED_OUT for s in statuses):
+        elif statuses and all(s == DataSourceExecutionStatus.TIMED_OUT for s in statuses):
             overall = OverallCollectionStatus.TIMED_OUT
         else:
             overall = OverallCollectionStatus.FAILED
