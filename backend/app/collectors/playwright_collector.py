@@ -4,7 +4,7 @@ import re
 import time
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from app.collectors.base import BaseCollector
 from app.schemas.account import AccountTarget, ALLOWED_HOSTS
@@ -180,9 +180,14 @@ class PlaywrightCollector(BaseCollector):
                             None,
                         )
 
+                    try:
+                        await page.wait_for_selector("header", timeout=2500)
+                    except Exception:
+                        pass
+
                     page_title = await page.title()
                     status_code = response.status if response else 200
-                    meta_tags = await page.evaluate(
+                    dom_data = await page.evaluate(
                         """() => {
                             const out = {};
                             for (const m of document.querySelectorAll('meta')) {
@@ -190,9 +195,19 @@ class PlaywrightCollector(BaseCollector):
                                 const val = m.getAttribute('content');
                                 if (key && val && !(key in out)) out[key] = val;
                             }
-                            return out;
+                            const header = document.querySelector('header');
+                            const bodyText = (document.body ? document.body.innerText : '').toLowerCase();
+                            const isPrivateText = bodyText.includes('this account is private');
+                            const headerLinks = header ? Array.from(header.querySelectorAll('a[href]')).map(a => a.getAttribute('href')) : [];
+                            return {
+                                meta: out,
+                                hasHeader: Boolean(header),
+                                isPrivateText: isPrivateText,
+                                headerLinks: headerLinks
+                            };
                         }"""
                     )
+                    meta_tags = dom_data.get("meta", {}) if isinstance(dom_data, dict) else {}
                     elapsed = (time.perf_counter() - start_time) * 1000
                 finally:
                     if context is not None:
@@ -233,6 +248,25 @@ class PlaywrightCollector(BaseCollector):
                     page_title,
                     meta_tags if isinstance(meta_tags, dict) else {},
                 )
+                if isinstance(dom_data, dict):
+                    if dom_data.get("isPrivateText"):
+                        parsed_profile["is_private"] = True
+                    elif dom_data.get("hasHeader"):
+                        parsed_profile["is_private"] = False
+
+                    for href in dom_data.get("headerLinks") or []:
+                        if not isinstance(href, str) or not href.startswith("http"):
+                            continue
+                        if "l.instagram.com" in href:
+                            qs = parse_qs(urlparse(href).query)
+                            if "u" in qs and qs["u"]:
+                                parsed_profile["external_url"] = unquote(qs["u"][0])
+                                break
+                        host = (urlparse(href).hostname or "").lower()
+                        if host and not any(d in host for d in ("instagram.com", "threads.com", "threads.net", "facebook.com", "meta.com")):
+                            parsed_profile["external_url"] = href
+                            break
+
                 collected_fields = ["page_title", "dom_content"] + list(parsed_profile.keys())
                 all_expected = [
                     "full_name", "biography", "posts_count", "followers_count",
@@ -255,10 +289,12 @@ class PlaywrightCollector(BaseCollector):
                         username=target.normalized_username,
                         full_name=parsed_profile.get("full_name"),
                         biography=parsed_profile.get("biography"),
+                        is_private=parsed_profile.get("is_private"),
                         posts_count=parsed_profile.get("posts_count"),
                         followers_count=parsed_profile.get("followers_count"),
                         following_count=parsed_profile.get("following_count"),
                         has_profile_pic=parsed_profile.get("has_profile_pic"),
+                        external_url=parsed_profile.get("external_url"),
                         raw_metadata_sample={"title": page_title},
                         source_provenance=self.source,
                         completeness_score=round(observed_core_count / len(all_expected), 2),

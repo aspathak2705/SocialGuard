@@ -45,8 +45,8 @@ class Settings(BaseSettings):
     DATABASE_MAX_OVERFLOW: int = 10
     DATABASE_REQUIRE_POSTGRES: bool = False
 
-    # OpenRouter LLM Configuration
-    OPENROUTER_ENABLED: bool = True
+    # OpenRouter LLM Configuration (optional; deterministic SHAP explanation is default)
+    OPENROUTER_ENABLED: bool = False
     OPENROUTER_API_KEY: str = ""
     OPENROUTER_MODEL: str = "nvidia/nemotron-3.5-lightning"
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
