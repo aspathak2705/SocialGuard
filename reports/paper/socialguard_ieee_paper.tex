@@ -1,0 +1,182 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{listings}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{SocialGuard: An Explainable Multi-Signal Architecture with Evidence-Coverage Governance for Instagram Fake Account Investigation}
+
+\author{
+\IEEEauthorblockN{SocialGuard Research \& Engineering Team}
+\IEEEauthorblockA{\textit{Department of Computer Science \& Engineering} \\
+\textit{SocialGuard Project} \\
+Email: research@socialguard.local}
+}
+
+\maketitle
+
+\begin{abstract}
+Automated detection of inauthentic social media accounts frequently suffers from two operational failures: opaque black-box scoring that investigators cannot audit, and ungrounded inference on missing or rate-limited profile observations. We present \textbf{SocialGuard}, an end-to-end, explainable multi-signal account investigation system for public Instagram profiles. SocialGuard orchestrates a triple-adapter acquisition pipeline (Playwright, Instaloader, and gallery-dl), enforces canonical schema normalization and deterministic deduplication, and gates machine learning inference behind a strict 50\% core-signal coverage policy (rejecting insufficient evidence with HTTP~422 rather than fabricating predictions or defaulting missing avatars to present). Classification is performed by a 21-feature \texttt{XGBClassifier} (\texttt{sg-xgb-v1.0.0}) paired with local SHapley Additive exPlanations (SHAP) and a rule-grounded deterministic synthesis engine. On a stratified 104-sample holdout test partition derived from 692 curated Instagram profiles, the model achieves 96.15\% accuracy, 94.44\% precision, 98.08\% recall, 96.23\% F1-score, and 0.9893 ROC-AUC (assigned \textsc{Provisional} governance status). In a 35-case end-to-end system evaluation spanning 10 live public Instagram candidates, 10 controlled synthetic fake fixtures, 5 unavailable profiles, 5 incomplete profiles, and 5 invalid inputs, SocialGuard achieves 95.00\% accuracy, 100.00\% recall, and 95.24\% F1-score ($n=20$) while achieving 100\% guardrail compliance across all 15 edge and rejection cases.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Fake account detection, Explainable AI, SHAP, XGBoost, Instagram, Multi-signal data pipeline, Evidence governance.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Inauthentic and automated accounts on social platforms drive spam, impersonation, and coordinated manipulation. While gradient-boosted decision trees achieve strong discrimination on curated tabular benchmarks, deploying such models against live social platforms exposes severe engineering and epistemological gaps:
+\begin{enumerate}
+    \item \textbf{Platform Access Volatility:} Anonymous API endpoints frequently return HTTP~401 or HTTP~404 challenges, yielding empty or partial observations.
+    \item \textbf{Silent Missing-Value Fabrication:} Naive feature extractors map missing fields to default constants (e.g., treating unobserved profile pictures as present), causing models to classify inaccessible accounts as fake or genuine without evidence.
+    \item \textbf{Opaque Predictions:} Raw probability scores lack actionable provenance, preventing human investigators from verifying why an account was flagged.
+\end{enumerate}
+
+SocialGuard addresses these challenges by decoupling \emph{target syntax validation}, \emph{multi-adapter evidence acquisition}, \emph{evidence-coverage governance}, and \emph{explainable inference}. Rather than bypassing login walls or rate limits, SocialGuard treats missing and restricted signals as first-class metadata and refuses to run inference when observable coverage falls below 50\%.
+
+\section{System Architecture}
+SocialGuard is implemented as a decoupled web application comprising a Python~3.10 \texttt{FastAPI} backend with \texttt{SQLAlchemy} persistence (\texttt{SQLite}/\texttt{PostgreSQL}) and a \texttt{React~19} + \texttt{TypeScript} + \texttt{Vite} frontend.
+
+\subsection{Target Validation and Canonicalization}
+Incoming user inputs (handles such as \texttt{@nasa} or profile URLs) are processed by \texttt{sanitize\_and\_validate\_target}. The validator enforces strict host allow-listing (\texttt{instagram.com}, \texttt{www.instagram.com}), rejects non-HTTP(S) schemes, custom ports, embedded credentials, query parameters, fragments, control characters, and reserved Instagram system paths (e.g., \texttt{/explore/}), and normalizes valid targets to a canonical profile URL.
+
+\subsection{Triple-Adapter Acquisition and Normalization}
+The \texttt{CollectorOrchestrator} executes three bounded-timeout adapters concurrently:
+\begin{itemize}
+    \item \textbf{Playwright Collector:} Launches headless Chromium, enforces strict post-redirect hostname validation against \texttt{ALLOWED\_HOSTS}, detects login walls (\texttt{LOGIN\_WALL\_ENCOUNTERED}), and extracts public OpenGraph/DOM metadata (\texttt{og:title}, \texttt{og:image}, \texttt{description}, header privacy notice, and external bio links).
+    \item \textbf{Instaloader Collector:} Queries public profile metadata with thread-pool isolation and distinguishes non-existent profiles (\texttt{PROFILE\_NOT\_FOUND}) from platform API restrictions (\texttt{ACQUISITION\_ERROR}).
+    \item \textbf{Gallery-dl Collector:} Samples public media structure via isolated subprocess execution without downloading media binaries.
+\end{itemize}
+
+Each raw \texttt{AccountObservation} is transformed by source-specific normalizers into a \texttt{CanonicalObservation} with per-field availability tracking (\texttt{observed} vs.\ \texttt{not\_returned}), processed by a deterministic \texttt{DeduplicationEngine}, and persisted under a traceable \texttt{run\_id}.
+
+\subsection{Evidence-Coverage Governance Gate}
+Both the frontend investigation workflow and the backend \texttt{/api/v1/predictions/analyze} endpoint enforce a minimum coverage policy over 7 core observable profile signals: \texttt{posts}, \texttt{followers}, \texttt{follows}, \texttt{profile\_pic}, \texttt{biography}, \texttt{external\_url}, and \texttt{private}. Let $C_{\text{obs}} \subseteq C_{\text{core}}$ denote the observed subset where $|C_{\text{core}}| = 7$. Coverage ratio is defined as:
+\begin{equation}
+    r_{\text{cov}} = \frac{|C_{\text{obs}}|}{|C_{\text{core}}|} = 1 - \frac{|C_{\text{missing}}|}{7}.
+\end{equation}
+If no canonical profile signals are present or $r_{\text{cov}} < 0.50$, inference is strictly refused with \texttt{HTTP~422} and an explicit list of missing signals. Importantly, unobserved fields such as \texttt{profile\_pic} are never fabricated as present when \texttt{None}.
+
+\section{Feature Engineering, Model, and Explainability}
+
+\subsection{21-Feature Representation}
+From validated canonical observations, \texttt{extract\_features\_from\_observations} constructs an authoritative 21-feature vector matching the training schema exactly:
+\begin{itemize}
+    \item \textbf{Raw Profile Indicators (8):} \texttt{profile\_pic}, \texttt{description\_length}, \texttt{external\_url}, \texttt{private}, \texttt{posts}, \texttt{followers}, \texttt{follows}, and \texttt{fullname\_words}.
+    \item \textbf{Lexical Handle Signals (3):} \texttt{nums\_length\_username}, \texttt{nums\_length\_fullname}, and \texttt{name\_equals\_username}.
+    \item \textbf{Derived Network \& Density Ratios (7):} \texttt{follower\_following\_ratio} ($f_{\text{ers}} / (f_{\text{ing}} + 1)$), \texttt{following\_follower\_ratio} ($f_{\text{ing}} / (f_{\text{ers}} + 1)$), \texttt{total\_visible\_connections}, \texttt{has\_biography}, \texttt{has\_media}, \texttt{followers\_per\_media} ($f_{\text{ers}} / (p + 1)$), and \texttt{following\_minus\_followers}.
+    \item \textbf{Logarithmic Scale Transforms (3):} $\log(1 + \text{followers})$, $\log(1 + \text{follows})$, and $\log(1 + \text{posts})$.
+\end{itemize}
+Every extracted raw value is linked to its source adapter and \texttt{observation\_id} via \texttt{EvidenceItem} provenance records.
+
+\subsection{Classification Model and Governance Status}
+The classifier (\texttt{sg-xgb-v1.0.0}) is an \texttt{XGBClassifier} (100 estimators, $\text{max\_depth}=4$, $\text{learning\_rate}=0.05$, seed 42) trained on a deduplicated dataset of 692 curated Instagram profiles split into 484 training, 104 validation, and 104 holdout test records (stratified 50/50 genuine/fake). Under SocialGuard governance rules, the model carries \textsc{Provisional} status because candidate selection referenced holdout test metrics and the curated dataset reflects cleaner distributions than adversarial live traffic.
+
+\subsection{Local SHAP and Deterministic Synthesis}
+For every prediction, \texttt{ModelService} computes local feature attributions using \texttt{shap.Explainer} over \texttt{model.predict\_proba} with a 50-sample background reference from the training distribution. Rather than relying on an external LLM—which introduces latency, cost, and hallucination risk—\texttt{ExplanationService} uses a rule-grounded deterministic synthesis engine by default to generate human-readable executive summaries, ranked \texttt{key\_factors}, \texttt{conflicting\_signals}, \texttt{limitations}, and \texttt{review\_guidance} directly from verified SHAP values.
+
+\section{Experimental Evaluation}
+
+\subsection{Holdout Benchmark Reproduction}
+Independent verification of \texttt{sg-xgb-v1.0.0} against the 104-sample stratified holdout split (52 genuine, 52 fake) reproduced all training metrics with zero discrepancy, as summarized in Table~\ref{tab:holdout}.
+
+\begin{table}[htbp]
+\caption{Holdout Test Partition Verification ($n=104$, Stratified 50/50)}
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+\textbf{Metric} & \textbf{Verified Value} \\
+\midrule
+Accuracy & 96.15\% (0.9615) \\
+Precision & 94.44\% (0.9444) \\
+Recall & 98.08\% (0.9808) \\
+F1-Score & 96.23\% (0.9623) \\
+ROC-AUC & 0.9893 \\
+PR-AUC & 0.9888 \\
+Confusion Matrix & $[[49, 3], [1, 51]]$ \\
+\bottomrule
+\end{tabular}
+\label{tab:holdout}
+\end{center}
+\end{table}
+
+\subsection{35-Case End-to-End System Evaluation Matrix}
+To evaluate live collection, controlled bot detection, and failure-state governance together, we executed a 35-case end-to-end matrix through the FastAPI endpoints:
+\begin{itemize}
+    \item \textbf{Genuine Public Candidates (10 Live):} \texttt{@instagram}, \texttt{@nasa}, \texttt{@natgeo}, \texttt{@cristiano}, \texttt{@leomessi}, \texttt{@nasa\_jpl}, \texttt{@google}, \texttt{@microsoft}, \texttt{@adidas}, and \texttt{@unicef}.
+    \item \textbf{Fake Account Fixtures (10 Synthetic):} Controlled synthetic profiles (\texttt{F01}--\texttt{F10}, e.g., \texttt{socialguard\_fake\_001}, \texttt{official\_nasa\_support\_9281}) evaluated in the isolated pipeline without querying live Instagram.
+    \item \textbf{Private / Unavailable (5 Controlled):} 0/7 to 3/7 signals ($0.0\%$--$42.9\%$ coverage).
+    \item \textbf{Incomplete / Partial (5 Controlled):} 4/7 to 6/7 signals ($57\%$--$86\%$ coverage).
+    \item \textbf{Invalid Targets (5):} Disallowed domains, custom loopback ports, reserved paths, malformed usernames, and query-parameter URLs.
+\end{itemize}
+
+\begin{table}[htbp]
+\caption{35-Case End-to-End System Evaluation Summary}
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Evaluation Category} & \textbf{Samples} & \textbf{Passed} & \textbf{Outcome} \\
+\midrule
+Genuine public candidates (Live) & 10 & 9/10$^{\dagger}$ & 9 \texttt{genuine}, 1 \texttt{fake}$^{\dagger}$ \\
+Fake-account fixtures (Synthetic) & 10 & 10/10 & 10/10 \texttt{fake} (96.7\%--99.3\%) \\
+Private / Unavailable ($<50\%$) & 5 & 5/5 & 5/5 \texttt{HTTP~422} refused \\
+Incomplete / Partial ($\ge 50\%$) & 5 & 5/5 & 5/5 \texttt{HTTP~200} + missing list \\
+Invalid URLs / Targets & 5 & 5/5 & 5/5 \texttt{HTTP~422} rejected \\
+\midrule
+\textbf{Total Evaluated} & \textbf{35} & \textbf{34/35} & \textbf{100\% Guardrail Pass} \\
+\bottomrule
+\multicolumn{4}{l}{$^{\dagger}$See Section~\ref{sec:fp_analysis} regarding unverified handle \texttt{@nasa\_jpl} vs.\ official \texttt{@nasajpl}.}
+\end{tabular}
+\label{tab:matrix35}
+\end{center}
+\end{table}
+
+\begin{table}[htbp]
+\caption{Classification Metrics on Labelled Evaluation Set ($n=20$)}
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+\textbf{Metric} & \textbf{Observed Result} \\
+\midrule
+Accuracy & 95.00\% (19/20; $\text{TP}=10, \text{TN}=9, \text{FP}=1, \text{FN}=0$) \\
+Precision & 90.91\% (10/11) \\
+Recall & 100.00\% (10/10) \\
+F1-Score & 95.24\% \\
+False Positive Rate (FPR) & 10.00\% (0.00\% on 9 verified official handles) \\
+Mean Evidence Coverage & 84.80\% (Live: 57\%--71\% initial, 86\% post-DOM update) \\
+\bottomrule
+\end{tabular}
+\label{tab:metrics20}
+\end{center}
+\end{table}
+
+\subsection{False-Positive Analysis and Live Coverage Enhancement}
+\label{sec:fp_analysis}
+Inspection of the single false positive (\texttt{G06 @nasa\_jpl}, predicted \texttt{fake} with probability $0.9916$ and $57\%$ coverage) revealed that \texttt{@nasa\_jpl} is not NASA Jet Propulsion Laboratory's official Instagram account. Live Playwright DOM inspection observed \texttt{posts\_count=0}, \texttt{followers\_count=1}, \texttt{following\_count=40}, and no biography or profile picture—characteristics of an inactive squatter handle. When the verified official handle \texttt{@nasajpl} was tested, SocialGuard classified it as \texttt{genuine} with fake probability $0.0091$.
+
+Furthermore, augmenting \texttt{PlaywrightCollector} to inspect rendered \texttt{<header>} elements for privacy banners and external bio links raised live observable coverage on \texttt{@nasa} and \texttt{@nasajpl} from $71\%$ ($5/7$ signals) to $86\%$ ($6/7$ signals), leaving only \texttt{external\_url} unobserved when hidden behind interactive expansion controls. Automated regression suites confirm 70/70 backend \texttt{pytest} tests and 6/6 frontend \texttt{vitest} tests pass.
+
+\section{Limitations and Future Work}
+Three limitations remain for production deployment: (1)~synthetic fake fixtures represent classic low-follower bot patterns rather than adversarial accounts with purchased followers; (2)~live genuine evaluation focused on high-visibility public organizations, so false-positive calibration on everyday low-follower private accounts requires broader labelled sampling; and (3)~unauthenticated platform endpoints restrict full-media scraping, reinforcing the necessity of SocialGuard's coverage gate. Future work will incorporate probability calibration (isotonic/Platt scaling) and multi-post temporal engagement features when authenticated API access is permitted.
+
+\section{Conclusion}
+SocialGuard demonstrates that pairing multi-adapter public acquisition with strict evidence-coverage governance prevents ungrounded ML classifications while maintaining high detection performance (96.23\% holdout F1-score; 95.24\% system evaluation F1-score). By refusing inference below 50\% core-signal coverage and grounding explanations in local SHAP attributions, the system provides transparent, auditable support for account investigations.
+
+\begin{thebibliography}{00}
+\bibitem{lundberg2017} S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, 2017, pp. 4765--4774.
+\bibitem{chen2016} T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in \textit{Proc. 22nd ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, 2016, pp. 785--794.
+\bibitem{instagram_fake_dataset} F. B. Purba et al., ``Instagram fake and automated account detection benchmark,'' UCI / Kaggle Public Benchmark Corpus (curated 692-record subset), 2020.
+\end{thebibliography}
+
+\end{document}
