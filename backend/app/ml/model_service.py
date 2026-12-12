@@ -163,6 +163,31 @@ class ModelService:
         X_input: pd.DataFrame,
         features_dict: Dict[str, float],
     ) -> Tuple[List[FeatureContribution], str, str, Optional[str]]:
+        # Primary: Fast native XGBoost exact TreeSHAP (avoids slow PermutationExplainer & shap/xgb 3.x base_score bug)
+        if hasattr(self.model, "get_booster"):
+            try:
+                import xgboost as xgb
+                raw_contribs = self.model.get_booster().predict(
+                    xgb.DMatrix(X_input[MODEL_FEATURES]),
+                    pred_contribs=True,
+                )
+                contribs_fake = raw_contribs[0, : len(MODEL_FEATURES)]
+                contributions: List[FeatureContribution] = []
+                for idx, feat_name in enumerate(MODEL_FEATURES):
+                    c_val = float(contribs_fake[idx])
+                    contributions.append(
+                        FeatureContribution(
+                            feature_name=feat_name,
+                            feature_value=features_dict.get(feat_name, 0.0),
+                            contribution=round(c_val, 4),
+                            direction="fake" if c_val > 0 else "genuine",
+                        )
+                    )
+                contributions.sort(key=lambda x: abs(x.contribution), reverse=True)
+                return contributions, "available", "Local SHAP Tree Attribution", None
+            except Exception as e:
+                logger.warning(f"Native XGBoost TreeSHAP failed, trying shap.Explainer: {e}")
+
         if self.explainer is not None:
             try:
                 shap_res = self.explainer(X_input)

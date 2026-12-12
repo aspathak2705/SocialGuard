@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import shutil
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -77,20 +78,19 @@ class GalleryDlCollector(BaseCollector):
         ]
 
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-
-            stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                proc.communicate(),
-                timeout=timeout_seconds,
+            loop = asyncio.get_running_loop()
+            proc = await loop.run_in_executor(
+                None,
+                lambda: subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    timeout=timeout_seconds,
+                ),
             )
             elapsed = (time.perf_counter() - start_time) * 1000
 
-            stdout_text = stdout_bytes.decode("utf-8", errors="replace").strip()
-            stderr_text = stderr_bytes.decode("utf-8", errors="replace").strip()
+            stdout_text = (proc.stdout or b"").decode("utf-8", errors="replace").strip()
+            stderr_text = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
 
             if proc.returncode != 0:
                 # Analyze common gallery-dl failure modes
@@ -157,13 +157,8 @@ class GalleryDlCollector(BaseCollector):
             )
             return status, observation
 
-        except asyncio.TimeoutError:
+        except (asyncio.TimeoutError, subprocess.TimeoutExpired):
             elapsed = (time.perf_counter() - start_time) * 1000
-            try:
-                proc.kill()
-                await proc.wait()
-            except Exception:
-                pass
 
             return (
                 DataSourceStatus(

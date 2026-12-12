@@ -14,10 +14,13 @@ from app.api.routes import api_router
 
 from contextlib import asynccontextmanager
 from app.ml.model_service import model_service
+from app.db.session import init_db
+import app.db.models  # noqa: F401 - register ORM models before create_all
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Eagerly initialize and validate ML model service on startup
+    # Ensure database schema tables exist and initialize ML model service on startup
+    init_db()
     model_service.initialize()
     yield
 
