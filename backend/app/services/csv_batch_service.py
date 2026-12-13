@@ -85,7 +85,7 @@ def _parse_str(val: Any) -> Optional[str]:
     if val is None:
         return None
     s = str(val).strip()
-    if s.lower() in ("null", "none", "nan"):
+    if not s or s.lower() in ("null", "none", "nan", "n/a", "-"):
         return None
     return s
 
@@ -245,7 +245,10 @@ async def process_csv_batch(
                         canonical_profile_url=canonical_url,
                         input_type=input_type,
                     )
-                    col_res = await default_orchestrator.execute_collection(target=target_obj)
+                    col_res = await asyncio.wait_for(
+                        default_orchestrator.execute_collection(target=target_obj),
+                        timeout=20.0,
+                    )
                     unified_run = pipeline_service.process_acquisition_result(col_res)
                     live_obs = unified_run.canonical_observations
                 except Exception as exc:

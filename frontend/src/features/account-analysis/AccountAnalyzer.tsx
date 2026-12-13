@@ -194,7 +194,11 @@ export const AccountAnalyzer: React.FC = () => {
       'top_drivers',
       'summary',
     ];
-    const escapeCell = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const escapeCell = (val: unknown) => {
+      const str = String(val ?? '');
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const lines = [
       headers.join(','),
       ...batchResult.results.map((r) =>
@@ -240,6 +244,7 @@ export const AccountAnalyzer: React.FC = () => {
             setInputMode('single');
             setError(null);
             setInvestigationError(null);
+            setBatchResult(null);
           }}
           className={inputMode === 'single' ? 'neo-submit-btn' : 'neo-btn-secondary'}
           style={{ padding: '0.45rem 0.9rem', fontSize: '0.8rem' }}
@@ -253,6 +258,9 @@ export const AccountAnalyzer: React.FC = () => {
             setInputMode('csv');
             setError(null);
             setInvestigationError(null);
+            setValidatedTarget(null);
+            setPipelineRun(null);
+            setPrediction(null);
           }}
           className={inputMode === 'csv' ? 'neo-submit-btn' : 'neo-btn-secondary'}
           style={{ padding: '0.45rem 0.9rem', fontSize: '0.8rem' }}

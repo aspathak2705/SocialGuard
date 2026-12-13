@@ -102,7 +102,7 @@ class AssessmentRepository:
             feature_coverage_ratio=assessment.feature_coverage_ratio,
             missing_features=assessment.missing_features,
             extracted_features=assessment.extracted_features,
-            evidence=[e.model_dump() for e in assessment.evidence],
+            evidence=[e.model_dump(mode="json") for e in assessment.evidence],
             warnings=assessment.warnings,
             processing_time_ms=assessment.processing_time_ms,
             created_at=assessment.created_at,
