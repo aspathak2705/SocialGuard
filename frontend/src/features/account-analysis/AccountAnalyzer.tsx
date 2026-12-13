@@ -271,7 +271,7 @@ export const AccountAnalyzer: React.FC = () => {
       </div>
 
       {inputMode === 'single' ? (
-        <form onSubmit={handleInvestigate} noValidate>
+        <form key="single-form" onSubmit={handleInvestigate} noValidate>
           <div className="neo-form-group">
             <label htmlFor="account-target-input" className="neo-form-label">
               Target Account (Username or Profile URL)
@@ -303,7 +303,7 @@ export const AccountAnalyzer: React.FC = () => {
           </div>
         </form>
       ) : (
-        <form onSubmit={handleCsvInvestigate} noValidate>
+        <form key="csv-form" onSubmit={handleCsvInvestigate} noValidate>
           <div className="neo-form-group">
             <label htmlFor="csv-batch-input" className="neo-form-label">
               Upload Account CSV Sheet (Max 100 rows, up to 2 MB)

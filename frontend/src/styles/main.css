@@ -543,6 +543,11 @@ body {
   border-color: var(--border-color);
 }
 
+.neo-alert-info {
+  background-color: #fef9c3;
+  border-color: var(--border-color);
+}
+
 .neo-alert-title {
   font-family: var(--font-mono);
   font-weight: 900;
