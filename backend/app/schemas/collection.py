@@ -9,6 +9,7 @@ class CollectorSource(str, Enum):
     INSTALOADER = "instaloader"
     GALLERY_DL = "gallery-dl"
     PLAYWRIGHT = "playwright"
+    CSV_IMPORT = "csv_import"
 
 
 class CollectorCapability(str, Enum):

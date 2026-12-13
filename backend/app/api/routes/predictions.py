@@ -1,8 +1,8 @@
 import time
 import uuid
 import logging
-from typing import Optional
-from fastapi import APIRouter, HTTPException, status
+from typing import Any, Dict, Optional
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -150,6 +150,64 @@ async def analyze_account_prediction(request: PredictAccountRequest) -> PredictR
     )
 
 
+class BatchPredictResponse(BaseModel):
+    success: bool = True
+    data: Dict[str, Any]
+
+
+@router.post(
+    "/analyze-csv",
+    response_model=BatchPredictResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Batch analyze a CSV sheet of Instagram accounts with optional live collector enrichment",
+)
+async def analyze_accounts_csv(
+    file: UploadFile = File(..., description="CSV file containing usernames/URLs and optional profile columns"),
+    enrich_live: bool = Form(default=True, description="Cross-validate and enrich rows with live Playwright/collectors"),
+) -> BatchPredictResponse:
+    if not model_service.is_loaded:
+        model_service.initialize()
+
+    if not model_service.is_ready():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Inference model service is not ready: {model_service.load_error or 'Model artifact uninitialized'}",
+        )
+
+    filename = (file.filename or "").lower()
+    if filename and not filename.endswith(".csv"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only .csv files are supported for batch investigation.",
+        )
+
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Uploaded CSV file is empty.",
+        )
+    if len(raw_bytes) > 2 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="CSV file exceeds maximum allowed size of 2 MB.",
+        )
+
+    from app.services.csv_batch_service import process_csv_batch
+    try:
+        batch_result = await process_csv_batch(csv_bytes=raw_bytes, enrich_live=enrich_live)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e),
+        )
+
+    return BatchPredictResponse(
+        success=True,
+        data=batch_result,
+    )
+
+
 @router.get(
     "/{request_id}",
     response_model=PredictResponse,
@@ -209,6 +267,64 @@ async def get_assessment_by_id(request_id: str) -> PredictResponse:
     return PredictResponse(
         success=True,
         data=assessment,
+    )
+
+
+class BatchPredictResponse(BaseModel):
+    success: bool = True
+    data: Dict[str, Any]
+
+
+@router.post(
+    "/analyze-csv",
+    response_model=BatchPredictResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Batch analyze a CSV sheet of Instagram accounts with optional live collector enrichment",
+)
+async def analyze_accounts_csv(
+    file: UploadFile = File(..., description="CSV file containing usernames/URLs and optional profile columns"),
+    enrich_live: bool = Form(default=True, description="Cross-validate and enrich rows with live Playwright/collectors"),
+) -> BatchPredictResponse:
+    if not model_service.is_loaded:
+        model_service.initialize()
+
+    if not model_service.is_ready():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Inference model service is not ready: {model_service.load_error or 'Model artifact uninitialized'}",
+        )
+
+    filename = (file.filename or "").lower()
+    if filename and not filename.endswith(".csv"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only .csv files are supported for batch investigation.",
+        )
+
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Uploaded CSV file is empty.",
+        )
+    if len(raw_bytes) > 2 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="CSV file exceeds maximum allowed size of 2 MB.",
+        )
+
+    from app.services.csv_batch_service import process_csv_batch
+    try:
+        batch_result = await process_csv_batch(csv_bytes=raw_bytes, enrich_live=enrich_live)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e),
+        )
+
+    return BatchPredictResponse(
+        success=True,
+        data=batch_result,
     )
 
 

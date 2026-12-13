@@ -222,3 +222,39 @@ export interface PredictionAssessment {
 
 export type PredictionResponse = ApiSuccessResponse<PredictionAssessment>;
 
+export interface BatchRowResult {
+  row_index: number;
+  original_input: string;
+  username: string;
+  status: 'predicted' | 'insufficient_evidence' | 'invalid_target';
+  predicted_class: 'fake' | 'genuine' | null;
+  fake_probability: number | null;
+  feature_coverage_ratio: number;
+  sources_used: string[];
+  discrepancies: string[];
+  top_drivers: string[];
+  summary: string;
+  missing_features: string[];
+  observed_counts?: {
+    posts?: number;
+    followers?: number;
+    follows?: number;
+  };
+}
+
+export interface BatchPredictData {
+  batch_id: string;
+  total_rows: number;
+  predicted_count: number;
+  fake_count: number;
+  genuine_count: number;
+  insufficient_evidence_count: number;
+  invalid_target_count: number;
+  enrich_live: boolean;
+  detected_columns: Record<string, string>;
+  processing_time_ms: number;
+  results: BatchRowResult[];
+}
+
+export type BatchPredictResponse = ApiSuccessResponse<BatchPredictData>;
+

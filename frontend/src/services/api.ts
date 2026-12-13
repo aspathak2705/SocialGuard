@@ -211,3 +211,53 @@ export async function predictAccountInference(
   }
 }
 
+export async function analyzeCsvBatch(
+  file: File,
+  enrichLive: boolean = true
+): Promise<import('../types/account').BatchPredictResponse> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 180000);
+
+  try {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('enrich_live', String(enrichLive));
+
+    const response = await fetch(`${API_BASE_URL}/predictions/analyze-csv`, {
+      method: 'POST',
+      body: formData,
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      if (data && 'error' in data) {
+        const errResp = data as ApiErrorResponse;
+        throw new ApiServiceError(
+          errResp.error.message || 'CSV batch analysis failed.',
+          errResp.error.code || `HTTP_${response.status}`,
+          errResp.error.details
+        );
+      }
+      throw new ApiServiceError(
+        `Server returned error ${response.status}: ${response.statusText}`,
+        `HTTP_${response.status}`
+      );
+    }
+
+    return data as import('../types/account').BatchPredictResponse;
+  } catch (err: unknown) {
+    clearTimeout(timeoutId);
+    if (err instanceof ApiServiceError) throw err;
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiServiceError('Batch CSV analysis timed out.', 'TIMEOUT_ERROR');
+    }
+    throw new ApiServiceError(
+      'Unable to communicate with SocialGuard batch inference service.',
+      'NETWORK_ERROR'
+    );
+  }
+}
+

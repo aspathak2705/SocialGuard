@@ -3,15 +3,19 @@ import {
   validateAccountTarget,
   processPipelineData,
   predictAccountInference,
+  analyzeCsvBatch,
   ApiServiceError,
 } from '../../services/api';
 import type {
   AccountTarget,
   UnifiedCollectionRun,
   PredictionAssessment,
+  BatchPredictData,
+  BatchRowResult,
 } from '../../types/account';
 
 export const AccountAnalyzer: React.FC = () => {
+  const [inputMode, setInputMode] = useState<'single' | 'csv'>('single');
   const [inputValue, setInputValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [validatedTarget, setValidatedTarget] = useState<AccountTarget | null>(null);
@@ -21,6 +25,12 @@ export const AccountAnalyzer: React.FC = () => {
   const [pipelineRun, setPipelineRun] = useState<UnifiedCollectionRun | null>(null);
   const [prediction, setPrediction] = useState<PredictionAssessment | null>(null);
   const [investigationError, setInvestigationError] = useState<string | null>(null);
+
+  // CSV Batch States
+  const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [enrichLive, setEnrichLive] = useState(true);
+  const [batchResult, setBatchResult] = useState<BatchPredictData | null>(null);
+  const [batchFilter, setBatchFilter] = useState<'all' | 'fake' | 'genuine' | 'unclassified'>('all');
 
   const isInvestigating = Boolean(investigationStep);
 
@@ -137,39 +147,196 @@ export const AccountAnalyzer: React.FC = () => {
     }
   };
 
+  const handleCsvInvestigate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!csvFile) {
+      setError('Please select a .csv file to investigate.');
+      return;
+    }
+
+    setError(null);
+    setValidatedTarget(null);
+    setPipelineRun(null);
+    setPrediction(null);
+    setInvestigationError(null);
+    setBatchResult(null);
+    setInvestigationStep(
+      enrichLive
+        ? 'Uploading CSV, cross-validating with live collectors (Playwright), and running ML inference...'
+        : 'Parsing CSV observations and running batch ML inference...'
+    );
+
+    try {
+      const res = await analyzeCsvBatch(csvFile, enrichLive);
+      setBatchResult(res.data);
+      setInvestigationStep(null);
+    } catch (err: unknown) {
+      setInvestigationStep(null);
+      if (err instanceof ApiServiceError) {
+        setInvestigationError(err.message);
+      } else {
+        setInvestigationError('Unexpected error during CSV batch investigation.');
+      }
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (!batchResult) return;
+    const headers = [
+      'row_index',
+      'username',
+      'status',
+      'predicted_class',
+      'fake_probability',
+      'coverage_pct',
+      'sources_used',
+      'discrepancies',
+      'top_drivers',
+      'summary',
+    ];
+    const escapeCell = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const lines = [
+      headers.join(','),
+      ...batchResult.results.map((r) =>
+        [
+          r.row_index,
+          r.username,
+          r.status,
+          r.predicted_class ?? '',
+          r.fake_probability ?? '',
+          Math.round(r.feature_coverage_ratio * 100),
+          r.sources_used.join('; '),
+          r.discrepancies.join('; '),
+          r.top_drivers.join('; '),
+          r.summary,
+        ]
+          .map(escapeCell)
+          .join(',')
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `socialguard_${batchResult.batch_id}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const filteredBatchRows: BatchRowResult[] = (batchResult?.results || []).filter((r) => {
+    if (batchFilter === 'fake') return r.predicted_class === 'fake';
+    if (batchFilter === 'genuine') return r.predicted_class === 'genuine';
+    if (batchFilter === 'unclassified') return r.status !== 'predicted';
+    return true;
+  });
+
   return (
     <div className="neo-card" id="analyze-section">
-      <form onSubmit={handleInvestigate} noValidate>
-        <div className="neo-form-group">
-          <label htmlFor="account-target-input" className="neo-form-label">
-            Target Account (Username or Profile URL)
-          </label>
-          <div className="neo-input-container">
-            <input
-              id="account-target-input"
-              type="text"
-              className="neo-text-input"
-              placeholder="e.g. johndoe or https://www.instagram.com/johndoe/"
-              value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
-              disabled={isInvestigating}
-              aria-describedby="target-input-hint"
-              autoComplete="off"
-              spellCheck="false"
-            />
-            <button
-              type="submit"
-              className="neo-submit-btn"
-              disabled={isInvestigating || !inputValue.trim()}
-            >
-              {isInvestigating ? 'Investigating...' : 'INVESTIGATE ACCOUNT'}
-            </button>
+      {/* Mode Switcher: Single Account vs CSV Batch */}
+      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', borderBottom: 'var(--border-thin)', paddingBottom: '0.75rem' }}>
+        <button
+          type="button"
+          onClick={() => {
+            setInputMode('single');
+            setError(null);
+            setInvestigationError(null);
+          }}
+          className={inputMode === 'single' ? 'neo-submit-btn' : 'neo-btn-secondary'}
+          style={{ padding: '0.45rem 0.9rem', fontSize: '0.8rem' }}
+          disabled={isInvestigating}
+        >
+          Single Account
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setInputMode('csv');
+            setError(null);
+            setInvestigationError(null);
+          }}
+          className={inputMode === 'csv' ? 'neo-submit-btn' : 'neo-btn-secondary'}
+          style={{ padding: '0.45rem 0.9rem', fontSize: '0.8rem' }}
+          disabled={isInvestigating}
+        >
+          CSV Batch Upload
+        </button>
+      </div>
+
+      {inputMode === 'single' ? (
+        <form onSubmit={handleInvestigate} noValidate>
+          <div className="neo-form-group">
+            <label htmlFor="account-target-input" className="neo-form-label">
+              Target Account (Username or Profile URL)
+            </label>
+            <div className="neo-input-container">
+              <input
+                id="account-target-input"
+                type="text"
+                className="neo-text-input"
+                placeholder="e.g. johndoe or https://www.instagram.com/johndoe/"
+                value={inputValue}
+                onChange={(e) => setInputValue(e.target.value)}
+                disabled={isInvestigating}
+                aria-describedby="target-input-hint"
+                autoComplete="off"
+                spellCheck="false"
+              />
+              <button
+                type="submit"
+                className="neo-submit-btn"
+                disabled={isInvestigating || !inputValue.trim()}
+              >
+                {isInvestigating ? 'Investigating...' : 'INVESTIGATE ACCOUNT'}
+              </button>
+            </div>
+            <p id="target-input-hint" className="neo-form-hint">
+              Accepts raw usernames (with or without @) or direct Instagram URLs.
+            </p>
           </div>
-          <p id="target-input-hint" className="neo-form-hint">
-            Accepts raw usernames (with or without @) or direct Instagram URLs.
-          </p>
-        </div>
-      </form>
+        </form>
+      ) : (
+        <form onSubmit={handleCsvInvestigate} noValidate>
+          <div className="neo-form-group">
+            <label htmlFor="csv-batch-input" className="neo-form-label">
+              Upload Account CSV Sheet (Max 100 rows, up to 2 MB)
+            </label>
+            <div className="neo-input-container" style={{ alignItems: 'center' }}>
+              <input
+                id="csv-batch-input"
+                type="file"
+                accept=".csv,text/csv"
+                className="neo-text-input"
+                onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
+                disabled={isInvestigating}
+              />
+              <button
+                type="submit"
+                className="neo-submit-btn"
+                disabled={isInvestigating || !csvFile}
+              >
+                {isInvestigating ? 'Analyzing Batch...' : 'INVESTIGATE CSV'}
+              </button>
+            </div>
+            <div style={{ marginTop: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem' }}>
+              <input
+                id="enrich-live-checkbox"
+                type="checkbox"
+                checked={enrichLive}
+                onChange={(e) => setEnrichLive(e.target.checked)}
+                disabled={isInvestigating}
+              />
+              <label htmlFor="enrich-live-checkbox" style={{ cursor: 'pointer', fontWeight: 600 }}>
+                Cross-validate &amp; enrich with live Instagram collectors (Playwright)
+              </label>
+            </div>
+            <p className="neo-form-hint" style={{ marginTop: '0.4rem' }}>
+              Flexible columns supported: <code>username</code>/<code>profile_url</code> (required), plus optional{' '}
+              <code>followers</code>, <code>following</code>, <code>posts</code>, <code>full_name</code>, <code>bio</code>,{' '}
+              <code>profile_pic</code>, <code>external_url</code>, <code>private</code>.
+            </p>
+          </div>
+        </form>
+      )}
 
       {/* Progressive Step / Status Banner */}
       {investigationStep && (
@@ -586,6 +753,142 @@ export const AccountAnalyzer: React.FC = () => {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* CSV Batch Investigation Dashboard */}
+      {batchResult && (
+        <div className="neo-card animate-entrance" style={{ marginTop: '1.5rem', border: '3px solid #000', padding: '1.25rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', borderBottom: 'var(--border-thin)', paddingBottom: '0.75rem' }}>
+            <div>
+              <span className="neo-eyebrow">BATCH INVESTIGATION REPORT • {batchResult.batch_id}</span>
+              <h3 style={{ margin: '0.25rem 0', fontSize: '1.25rem' }}>
+                Processed {batchResult.total_rows} Accounts ({batchResult.processing_time_ms}ms)
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="neo-submit-btn"
+              style={{ padding: '0.45rem 0.9rem', fontSize: '0.8rem' }}
+            >
+              EXPORT RESULTS CSV
+            </button>
+          </div>
+
+          {/* Summary KPI Grid */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.5rem', margin: '1rem 0' }}>
+            <div style={{ border: 'var(--border-thin)', padding: '0.6rem', backgroundColor: '#f9fafb' }}>
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>TOTAL ROWS</div>
+              <strong style={{ fontSize: '1.1rem' }}>{batchResult.total_rows}</strong>
+            </div>
+            <div style={{ border: 'var(--border-thin)', padding: '0.6rem', backgroundColor: '#fff1f2' }}>
+              <div style={{ fontSize: '0.7rem', color: '#be123c' }}>PREDICTED FAKE</div>
+              <strong style={{ fontSize: '1.1rem', color: '#be123c' }}>{batchResult.fake_count}</strong>
+            </div>
+            <div style={{ border: 'var(--border-thin)', padding: '0.6rem', backgroundColor: '#f0fdf4' }}>
+              <div style={{ fontSize: '0.7rem', color: '#15803d' }}>PREDICTED GENUINE</div>
+              <strong style={{ fontSize: '1.1rem', color: '#15803d' }}>{batchResult.genuine_count}</strong>
+            </div>
+            <div style={{ border: 'var(--border-thin)', padding: '0.6rem', backgroundColor: '#fef3c7' }}>
+              <div style={{ fontSize: '0.7rem', color: '#b45309' }}>INSUFFICIENT</div>
+              <strong style={{ fontSize: '1.1rem', color: '#b45309' }}>{batchResult.insufficient_evidence_count}</strong>
+            </div>
+            <div style={{ border: 'var(--border-thin)', padding: '0.6rem', backgroundColor: '#f3f4f6' }}>
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>INVALID TARGET</div>
+              <strong style={{ fontSize: '1.1rem' }}>{batchResult.invalid_target_count}</strong>
+            </div>
+          </div>
+
+          {/* Filter Pills */}
+          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+            {(
+              [
+                ['all', `All (${batchResult.total_rows})`],
+                ['fake', `Fake (${batchResult.fake_count})`],
+                ['genuine', `Genuine (${batchResult.genuine_count})`],
+                ['unclassified', `Insufficient / Invalid (${batchResult.insufficient_evidence_count + batchResult.invalid_target_count})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setBatchFilter(key)}
+                className="neo-evidence-badge"
+                style={{
+                  cursor: 'pointer',
+                  backgroundColor: batchFilter === key ? '#000' : '#fff',
+                  color: batchFilter === key ? '#fff' : '#000',
+                  border: 'var(--border-thin)',
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* Per-Account Results Table */}
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+              <thead>
+                <tr style={{ borderBottom: '2px solid #000', textAlign: 'left', backgroundColor: '#f3f4f6' }}>
+                  <th style={{ padding: '0.5rem' }}>#</th>
+                  <th style={{ padding: '0.5rem' }}>Account</th>
+                  <th style={{ padding: '0.5rem' }}>Verdict</th>
+                  <th style={{ padding: '0.5rem' }}>Fake Prob</th>
+                  <th style={{ padding: '0.5rem' }}>Coverage</th>
+                  <th style={{ padding: '0.5rem' }}>Sources</th>
+                  <th style={{ padding: '0.5rem' }}>Drivers / Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredBatchRows.map((row) => (
+                  <tr key={`${row.row_index}-${row.username}`} style={{ borderBottom: 'var(--border-thin)' }}>
+                    <td style={{ padding: '0.5rem' }}>{row.row_index}</td>
+                    <td style={{ padding: '0.5rem', fontWeight: 700 }}>@{row.username}</td>
+                    <td style={{ padding: '0.5rem' }}>
+                      {row.predicted_class ? (
+                        <span
+                          className="neo-evidence-badge"
+                          style={{
+                            backgroundColor: row.predicted_class === 'fake' ? '#fda4af' : '#bef264',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {row.predicted_class.toUpperCase()}
+                        </span>
+                      ) : (
+                        <span className="neo-evidence-badge neo-badge-amber">
+                          {row.status === 'invalid_target' ? 'INVALID' : 'INSUFFICIENT'}
+                        </span>
+                      )}
+                    </td>
+                    <td style={{ padding: '0.5rem' }}>
+                      {row.fake_probability != null ? `${(row.fake_probability * 100).toFixed(1)}%` : '—'}
+                    </td>
+                    <td style={{ padding: '0.5rem' }}>{Math.round(row.feature_coverage_ratio * 100)}%</td>
+                    <td style={{ padding: '0.5rem' }}>
+                      {row.sources_used.length > 0 ? row.sources_used.join(', ') : '—'}
+                    </td>
+                    <td style={{ padding: '0.5rem', maxWidth: '300px' }}>
+                      {row.discrepancies.length > 0 && (
+                        <div style={{ color: '#b45309', fontWeight: 600, marginBottom: '0.2rem' }}>
+                          Discrepancy: {row.discrepancies.join('; ')}
+                        </div>
+                      )}
+                      {row.top_drivers.length > 0 ? (
+                        <div style={{ color: 'var(--text-muted)' }}>
+                          Drivers: {row.top_drivers.slice(0, 3).join(', ')}
+                        </div>
+                      ) : (
+                        <div style={{ color: 'var(--text-muted)' }}>{row.summary}</div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
